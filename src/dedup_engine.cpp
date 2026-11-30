@@ -62,6 +62,7 @@ std::string strategyName(Strategy s) {
     switch (s) {
         case Strategy::WholeFile: return "Whole File";
         case Strategy::FixedChunk: return "Fixed Chunk (8KiB)";
+        case Strategy::ContentDefined: return "Content-Defined (CDC)";
     }
     return "Unknown";
 }
@@ -69,13 +70,13 @@ std::string strategyName(Strategy s) {
 bool parseStrategy(const std::string& text, Strategy& out) {
     if (text == "whole") { out = Strategy::WholeFile; return true; }
     if (text == "fixed") { out = Strategy::FixedChunk; return true; }
+    if (text == "cdc") { out = Strategy::ContentDefined; return true; }
     return false;
 }
 
 std::vector<FileData> DedupEngine::loadCorpus(const std::filesystem::path& dir) {
     std::vector<FileData> corpus;
-    if (!std::filesystem::exists(dir)) 
-		return corpus;
+    if (!std::filesystem::exists(dir)) return corpus;
 
     std::vector<std::filesystem::path> paths;
     for (const auto& e : std::filesystem::recursive_directory_iterator(dir)) {
@@ -85,23 +86,21 @@ std::vector<FileData> DedupEngine::loadCorpus(const std::filesystem::path& dir) 
 
     for (const auto& p : paths) {
         std::ifstream in(p, std::ios::binary);
-        if (!in) 
-			continue;
+        if (!in) continue;
         FileData fd;
         fd.relPath = std::filesystem::relative(p, dir).generic_string();
         in.seekg(0, std::ios::end);
         std::streamoff len = in.tellg();
         in.seekg(0, std::ios::beg);
         fd.data.resize(static_cast<std::size_t>(len));
-        if (len > 0) 
-			in.read(reinterpret_cast<char*>(fd.data.data()), len);
+        if (len > 0) in.read(reinterpret_cast<char*>(fd.data.data()), len);
         corpus.push_back(std::move(fd));
     }
     return corpus;
 }
 
 StrategyResult DedupEngine::run(const std::vector<FileData>& corpus, Strategy s,
-                                ChunkStore& store, bool writeManifest) {
+                                ChunkStore& store, const CdcParams& cdc, bool writeManifest) {
     auto t0 = std::chrono::steady_clock::now();
     StoreStats stats;
 
@@ -113,6 +112,7 @@ StrategyResult DedupEngine::run(const std::vector<FileData>& corpus, Strategy s,
         switch (s) {
             case Strategy::WholeFile: spans = wholeFileChunking(size); break;
             case Strategy::FixedChunk: spans = fixedChunking(base, size, 8192); break;
+            case Strategy::ContentDefined: spans = contentDefinedChunking(base, size, cdc); break;
         }
 
         Manifest m;
@@ -126,8 +126,7 @@ StrategyResult DedupEngine::run(const std::vector<FileData>& corpus, Strategy s,
             m.chunks.push_back(ChunkRef{key, sp.length});         
         }
 
-        if (writeManifest) 
-			store.writeManifest(m);
+        if (writeManifest) store.writeManifest(m);
     }
 
     auto t1 = std::chrono::steady_clock::now();
@@ -144,16 +143,15 @@ StrategyResult DedupEngine::run(const std::vector<FileData>& corpus, Strategy s,
     return r;
 }
 
-StrategyResult DedupEngine::simulate(const std::vector<FileData>& corpus, Strategy s) 
-{
+StrategyResult DedupEngine::simulate(const std::vector<FileData>& corpus, Strategy s, const CdcParams& cdc) {
     ChunkStore store(std::filesystem::path("."), true);
-    return run(corpus, s, store, false);
+    return run(corpus, s, store, cdc, false);
 }
 
 StrategyResult DedupEngine::backup(const std::vector<FileData>& corpus, Strategy s,
-                                   const std::filesystem::path& storeDir) {
+                                   const std::filesystem::path& storeDir, const CdcParams& cdc) {
     ChunkStore store(storeDir, false);
-    return run(corpus, s, store, true);
+    return run(corpus, s, store, cdc, true);
 }
 
 RestoreResult DedupEngine::restore(const std::filesystem::path& storeDir,

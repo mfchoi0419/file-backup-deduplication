@@ -10,7 +10,7 @@
 
 namespace dedup {
 
-enum class Strategy { WholeFile, FixedChunk };
+enum class Strategy { WholeFile, FixedChunk, ContentDefined };
 
 std::string strategyName(Strategy s);                    
 bool parseStrategy(const std::string& text, Strategy& out);   
@@ -49,10 +49,12 @@ class DedupEngine {
 public:
     static std::vector<FileData> loadCorpus(const std::filesystem::path& dir);
 
-    static StrategyResult simulate(const std::vector<FileData>& corpus, Strategy s);
+    static StrategyResult simulate(const std::vector<FileData>& corpus, Strategy s,
+                                   const CdcParams& cdc = CdcParams{});
 
     static StrategyResult backup(const std::vector<FileData>& corpus, Strategy s,
-                                 const std::filesystem::path& storeDir);
+                                 const std::filesystem::path& storeDir,
+                                 const CdcParams& cdc = CdcParams{});
 
     static RestoreResult restore(const std::filesystem::path& storeDir,
                                  const std::filesystem::path& destDir);
@@ -61,7 +63,7 @@ public:
 
 private:
     static StrategyResult run(const std::vector<FileData>& corpus, Strategy s,
-                              ChunkStore& store, bool writeManifest);
+                              ChunkStore& store, const CdcParams& cdc, bool writeManifest);
 };
 
 }  // namespace dedup

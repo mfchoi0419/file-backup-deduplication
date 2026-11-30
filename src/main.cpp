@@ -62,8 +62,8 @@ void printUsage() {
         "\n"
         "Usage:\n"
         "  dedupctl gen <dir>                              Generate demo corpus\n"
-        "  dedupctl compare <dir>                          Compare two chunking/dedup strategies\n"
-        "  dedupctl backup <src_dir> <store_dir> [--strategy fixed|whole]\n"
+        "  dedupctl compare <dir>                          Compare three chunking/dedup strategies\n"
+        "  dedupctl backup <src_dir> <store_dir> [--strategy cdc|fixed|whole]\n"
         "                                                    Execute backup and write to CAS\n"
         "  dedupctl restore <store_dir> <dest_dir>         Restore and verify SHA-256\n"
         "  dedupctl info <file>                            Print SHA-256 of the file\n";
@@ -98,7 +98,6 @@ int cmdGen(const std::string& dir) {
     }
     std::cout << "[OK] Generated " << count << " files in " << p.string() 
               << ", total " << human(total) << "\n";
-    std::cout << "     Includes: exact copies / insertions / partial modifications / log increments / random files\n";
     return 0;
 }
 
@@ -117,16 +116,21 @@ int cmdCompare(const std::string& dir) {
     printResultRow(results.back());
     results.push_back(DedupEngine::simulate(corpus, Strategy::FixedChunk));
     printResultRow(results.back());
+    results.push_back(DedupEngine::simulate(corpus, Strategy::ContentDefined));
+    printResultRow(results.back());
 
     const StrategyResult& whole = results[0];
     const StrategyResult& fixedR = results[1];
+    const StrategyResult& cdc = results[2];
 
     std::cout << "\n  ---- Conclusion ----\n";
     std::cout << "  1) Whole-file dedup only detects exact file matches and fails after a 137-byte insertion.\n";
-    std::cout << "  2) Fixed-size chunking is finer than whole-file, but insertions cause all subsequent boundaries to shift,\n"
-                 "     changing the hashes of all following chunks (boundary shift problem).\n";
+    std::cout << "  2) Fixed-size chunking is finer than whole-file, but insertions cause all subsequent boundaries to shift.\n";
+    std::cout << "  3) Content-Defined Chunking (CDC) uses a rolling hash to find cut points based on content,\n"
+                 "     so an insertion only affects 1-2 chunks, achieving the highest savings rate.\n\n";
     std::cout << "  Physical usage: WholeFile " << human(whole.physicalBytes)
-              << " -> Fixed " << human(fixedR.physicalBytes) << "\n\n";
+              << " -> Fixed " << human(fixedR.physicalBytes)
+              << " -> CDC " << human(cdc.physicalBytes) << "\n\n";
     return 0;
 }
 
@@ -143,16 +147,15 @@ int cmdBackup(const std::string& src, const std::string& store, Strategy s) {
     printResultRow(r);
     std::cout << "\n  Source Dir    : " << src << "\n";
     std::cout << "  Store Dir     : " << store << "\n";
-    std::cout << "  Manifest Files: " << corpus.size() << "\n";
-    std::cout << "  Logical Total : " << human(r.logicalBytes) << " ("
-              << r.logicalBytes << " bytes)\n";
-    if (r.physicalBytes == 0) {
-        std::cout << "  Physical Write: 0 B (" << r.totalUnits
-                  << " chunks all hit existing storage, no disk writes were generated)\n";
+    std::cout << "  Logical Total : " << human(r.logicalBytes) << " (" << r.logicalBytes << " bytes)\n";
+    if (r.logicalBytes == 0) {
+        std::cout << "  Physical Write: 0 B (Empty file, no data to write)\n";
+        std::cout << "  Savings       : 0%, nothing to deduplicate\n";
+    } else if (r.physicalBytes == 0) {
+        std::cout << "  Physical Write: 0 B (" << r.totalUnits << " chunks all hit existing storage)\n";
         std::cout << "  Savings       : " << human(r.logicalBytes) << ", which is 100%\n";
     } else {
-        std::cout << "  Physical Write: " << human(r.physicalBytes) << " ("
-                  << r.physicalBytes << " bytes)\n";
+        std::cout << "  Physical Write: " << human(r.physicalBytes) << " (" << r.physicalBytes << " bytes)\n";
         std::cout << "  Savings       : " << human(r.logicalBytes - r.physicalBytes) << ", savings rate "
                   << fixed(r.savedPercent()) << "%, dedup factor " << fixed(r.dedupFactor()) << "x\n";
     }
@@ -183,18 +186,15 @@ int main(int argc, char** argv) {
 
     const std::string cmd = argv[1];
 
-    if (cmd == "gen" && argc >= 3) 
-		return cmdGen(argv[2]);
-
-    if (cmd == "compare" && argc >= 3) 
-		return cmdCompare(argv[2]);
+    if (cmd == "gen" && argc >= 3) return cmdGen(argv[2]);
+    if (cmd == "compare" && argc >= 3) return cmdCompare(argv[2]);
 
     if (cmd == "backup" && argc >= 4) {
-        Strategy s = Strategy::FixedChunk;   
+        Strategy s = Strategy::ContentDefined;   
         for (int i = 4; i < argc; ++i) {
             if (std::strcmp(argv[i], "--strategy") == 0 && i + 1 < argc) {
                 if (!parseStrategy(argv[i + 1], s)) {
-                    std::cout << "[Error] Unknown strategy, available: fixed / whole\n";
+                    std::cout << "[Error] Unknown strategy, available: cdc / fixed / whole\n";
                     return 1;
                 }
                 ++i;   
