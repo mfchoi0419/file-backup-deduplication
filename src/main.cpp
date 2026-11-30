@@ -6,6 +6,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <exception>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -163,6 +164,39 @@ int cmdBackup(const std::string& src, const std::string& store, Strategy s) {
     return 0;
 }
 
+int cmdRestore(const std::string& store,
+               const std::string& dest) {
+    try {
+        RestoreResult rr = DedupEngine::restore(store, dest);
+
+        std::cout << "\n=== Restore Completed ===\n";
+        std::cout << " Restored Files   : " << rr.restored << "\n";
+        std::cout << " SHA-256 Verified : " << rr.verified << "\n";
+        std::cout << " Failed           : " << rr.failed << "\n";
+        std::cout << " Output Dir       : " << dest << "\n";
+
+        bool success = rr.restored > 0 &&
+                       rr.failed == 0 &&
+                       rr.verified == rr.restored;
+        if (success) {
+            std::cout << " [OK] All files are identical "
+                         "to the source (byte-for-byte)\n";
+        }
+        else
+        {
+            std::cerr << " [Error] Restoration failed "
+                         "or files failed verification\n";
+        }
+
+        return success ? 0 : 1;
+    }
+    catch (const std::exception& e) {
+        std::cerr << "[Error] " << e.what() << "\n";
+        return 1;
+    }
+}
+
+/*
 int cmdRestore(const std::string& store, const std::string& dest) {
     RestoreResult rr = DedupEngine::restore(store, dest);
     std::cout << "\n=== Restore Completed ===\n";
@@ -175,7 +209,7 @@ int cmdRestore(const std::string& store, const std::string& dest) {
                       : "  [Warning] Some files failed verification\n");
     return rr.failed == 0 ? 0 : 1;
 }
-
+*/
 }  
 
 int main(int argc, char** argv) {

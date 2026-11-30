@@ -157,8 +157,20 @@ StrategyResult DedupEngine::backup(const std::vector<FileData>& corpus, Strategy
 RestoreResult DedupEngine::restore(const std::filesystem::path& storeDir,
                                    const std::filesystem::path& destDir) {
     RestoreResult res;
+    
+    if (!std::filesystem::exists(storeDir) || 
+        !std::filesystem::is_directory(storeDir)) {
+            throw std::runtime_error(
+                "Invalid backup directory: " + storeDir.string());
+    }
+
     ChunkStore store(storeDir, true);          
     std::vector<Manifest> manifests = store.loadAllManifests();
+
+    if (manifests.empty()) {
+        throw std::runtime_error(
+            "No backup manifests found: " + storeDir.string());
+    }
 
     for (const Manifest& m : manifests) {
         std::filesystem::path outPath = destDir / std::filesystem::path(m.path);
