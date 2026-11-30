@@ -190,8 +190,6 @@ All valid restoration tests achieved 100% SHA-256 verification accuracy and pass
 - Improved restoration input validation and error handling.
 - Completed regression testing.
 
-Restoration validation fix: [ab34f11](https://github.com/mfchoi0419/file-backup-deduplication/commit/ab34f117a8068fdf6c190ecf17990bd58d7eafaa)
-
 ## 7. Known Limitations
 
 - Input files are loaded into memory.
