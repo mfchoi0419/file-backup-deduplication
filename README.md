@@ -1,86 +1,208 @@
 # File Backup and Deduplication Tool
 
-EECE 7205 – Iteration 3
+EECE 7205 – Iteration 4
 
-This project is a C++ command-line backup tool (dedupctl) designed to reduce redundant storage. It identifies identical files and repeated content by comparing two strategies: Whole-File Deduplication and Fixed-Size Chunking. Content-Defined Chunking (CDC) is planned for Iteration 4.
+A C++ command-line backup tool (`dedupctl`) that reduces redundant storage using whole-file deduplication, fixed-size chunking, and content-defined chunking (CDC). The application supports algorithm comparison, backup, restoration, and SHA-256 integrity verification.
+
+### Team Members
+
+- Michael Choi
+- Amy Ziccarello
+- Lingtong Ge
 
 ## 1. Build and Execution
 
-Requirements:
-- C++17 compatible compiler (GCC, Clang, or MSVC)
-- CMake 3.15+ (optional, for CMake build)
+### Requirements
 
-Compilation using g++:
+- C++17-compatible compiler
+- CMake 3.15+ (optional)
+- No external libraries required
+
+### Compilation
+
+```bash
+git clone https://github.com/mfchoi0419/file-backup-deduplication.git
+cd file-backup-deduplication
+```
+
+Using g++:
+
+```bash
 g++ -std=c++17 -Wall -Wextra -O2 -Iinclude src/*.cpp -o dedupctl
+```
 
 Alternatively, using CMake:
+
+```bash
 cmake -S . -B build
 cmake --build build
+```
 
-Usage:
-1. Generate a synthetic demo corpus (8 files, ~2.75 MiB)
+For CMake builds, adjust the executable path accordingly.
+
+### Usage
+
+```bash
+# Generate sample dataset
 ./dedupctl gen corpus
 
-2. Compare the two implemented strategies (no disk writes)
+# Compare all three strategies
 ./dedupctl compare corpus
 
-3. Perform real backup to Content-Addressable Storage (CAS)
+# Backup using CDC (default)
 ./dedupctl backup corpus store
 
-4. Restore from CAS and verify data integrity
+# Backup using a specific strategy
+./dedupctl backup corpus store_whole --strategy whole
+./dedupctl backup corpus store_fixed --strategy fixed
+./dedupctl backup corpus store_cdc --strategy cdc
+
+# Restore files
 ./dedupctl restore store restored
+
+# Verify restored files (macOS/Linux)
+diff -r corpus restored
+echo $?
+
+# Display file information
+./dedupctl info <file>
+```
+
+A `diff` exit code of 0 indicates successful file comparison.
 
 ## 2. Deduplication Strategies
 
-The current prototype implements two approaches:
-- Whole-File Deduplication: Treats the entire file as a single chunk. It computes the SHA-256 hash of the whole file and checks if it already exists in the index. This is efficient for exact duplicates but fails if a file is slightly modified.
-- Fixed-Size Chunking: Divides files into 8192-byte chunks and hashes each chunk independently. This allows the system to reuse identical chunks across different files.
+| Strategy | Description | Limitation |
+|---|---|---|
+| Whole-File | Hashes entire files | Only detects exact file duplicates |
+| Fixed-Size | Divides files into 8 KiB chunks | Sensitive to boundary shifts |
+| CDC | Uses a rolling hash to determine variable chunk boundaries | Additional computational overhead |
 
-The Boundary Shift Problem: While fixed-size chunking is better than whole-file deduplication, it has a critical flaw. If bytes are inserted or deleted in the middle of a file, all subsequent chunk boundaries shift. This changes the hashes of all following chunks, rendering the index useless for the rest of the file. Iteration 4 will implement CDC to address this.
+CDC improves resistance to insertions and deletions but does not necessarily achieve the highest savings on every dataset.
 
 ## 3. Architecture and Source Files
 
-- src/main.cpp: CLI argument parsing and output formatting.
-- src/sha256.cpp: Custom implementation of the SHA-256 hashing algorithm.
-- src/chunker.cpp: Implementation of whole-file and fixed-size chunking.
-- src/hash_index.cpp: Bloom filter, hash table indexing, and file system storage.
-- src/dedup_engine.cpp: Pipeline orchestration (read, chunk, hash, store, restore).
-- include/*.h: Header files for shared structures and class declarations.
+| File | Purpose |
+|---|---|
+| `src/main.cpp` | CLI and error handling |
+| `src/sha256.cpp` | SHA-256 hashing |
+| `src/chunker.cpp` | Chunking algorithms |
+| `src/hash_index.cpp` | Hash index and storage management |
+| `src/dedup_engine.cpp` | Deduplication, backup, and restoration |
+| `include/` | Header files |
+| `CMakeLists.txt` | Build configuration |
 
-Data Structures:
-- Hash Table (std::unordered_map): Maps SHA-256 hashes to chunk metadata (length, refCount). Provides average O(1) lookup time.
-- Bloom Filter: Operates before the hash table to quickly reject new chunks without an expensive hash table lookup. Configured for a 1% false positive rate and 0% false negative rate.
-- Content-Addressable Storage (CAS): Chunks are stored on disk with their SHA-256 hash as the filename. Manifests record the sequence of chunk hashes for each file to enable reconstruction.
+### Data Structures
+
+- Vector: File contents and chunk references.
+- Hash Map: Efficient duplicate detection.
+- Bloom Filter: Reduces unnecessary hash map lookups.
+- Manifest: Stores metadata and chunk references for restoration.
 
 ## 4. Complexity Analysis
 
-Let N be total file size, m be the number of chunks, and B be the average chunk size.
-- Chunking: Time O(N), Space O(m)
-- Hashing: Time O(N) total, Space O(1)
-- Index Lookup: Time O(1) average per chunk, Space O(m)
-- Backup/Restore: Time O(N), Space O(N) (files loaded in memory)
+Let:
+
+- B = Total input bytes
+- n = Number of files
+- C = Total chunks
+- U = Unique chunks
+
+| Strategy | Expected Time | Space Upper Bound |
+|---|---|---|
+| Whole-File | O(B + n) | O(B + n) |
+| Fixed-Size | O(B + n + C) | O(B + n + C) |
+| CDC | O(B + n + C) | O(B + n + C) |
+
+These estimates assume average constant-time hash map operations and constant-time rolling hash updates, excluding filesystem and sorting overhead.
+
+The hash index requires O(U) space.
 
 ## 5. Experimental Results
 
-Tested on 8 generated files (2.75 MiB total), including exact copies, insertions, modifications, and random data.
+### Sample Corpus (8 Files, 2.75 MiB)
 
-| Strategy | Logical | Physical | Savings | Total | Unique | AvgSize | Time |
-|---|---|---|---|---|---|---|---|
-| Whole File | 2.75 MiB | 2.25 MiB | 18.18% | 8 | 7 | 360465 | 18.5ms |
-| Fixed Chunk (8KiB) | 2.75 MiB | 1.30 MiB | 52.84% | 353 | 167 | 8169 | 32.0ms |
+| Strategy | Physical Size | Savings | Unique Chunks | Time |
+|---|---|---|---|---|
+| Whole-File | 2.25 MiB | 18.18% | 7 | 34.6 ms |
+| Fixed-Size | 1.30 MiB | 52.84% | 167 | 28.0 ms |
+| CDC | 1.07 MiB | 61.17% | 121 | 29.6 ms |
 
-Results:
-- Whole-file deduplication saved 18.18%, only catching exact duplicates.
-- Fixed-size chunking saved 52.84% by detecting repeated chunks within modified files.
+### Larger Dataset (100 Files, 100 MiB)
 
-Data Integrity Check:
-- Restored Files: 8
-- SHA-256 Verified: 8
-- Failed: 0
-- Result: [OK] All files are identical to the source (byte-for-byte)
+| Strategy | Physical Size | Savings | Unique Chunks | Time |
+|---|---|---|---|---|
+| Whole-File | 50 MiB | 50.00% | 50 | 977.9 ms |
+| Fixed-Size | 50 MiB | 50.00% | 6400 | 976.0 ms |
+| CDC | 50 MiB | 50.00% | 5030 | 1054.2 ms |
 
-## 6. Iteration 4 Plan
+These timings represent individual comparison runs on macOS with an Apple M1 Pro using C++17 and `-O2` optimization.
 
-- Implement Content-Defined Chunking (CDC) using a rolling hash (e.g., Gear Hash) to solve the boundary shift problem.
-- Evaluate and compare all three strategies based on execution time, storage savings, and index memory.
-- Expand test cases to cover more edge cases (e.g., corrupted files, large datasets).
+### Reproducing Results
+
+```bash
+./dedupctl gen corpus
+./dedupctl compare corpus
+```
+
+Generate the larger dataset on macOS/Linux using a new or empty directory:
+
+```bash
+mkdir -p tests/large
+
+for i in $(seq 1 50); do
+    dd if=/dev/urandom of=tests/large/file_${i}.bin bs=1048576 count=1
+    cp tests/large/file_${i}.bin tests/large/copy_${i}.bin
+done
+
+./dedupctl compare tests/large
+```
+
+Random content may produce different CDC chunk counts.
+
+### Correctness Testing
+
+| ID | Test Case | Result |
+|---|---|---|
+| T1 | Identical files | PASS |
+| T2 | Unique files | PASS |
+| T3 | Partially duplicated files | PASS |
+| T4 | File insertion | PASS |
+| T5 | Empty file | PASS |
+| T6 | Empty directory | PASS |
+| T7 | Small file | PASS |
+| T8 | Incomplete final chunk | PASS |
+| T9 | Invalid directory | PASS |
+| T10 | Backup and restoration | PASS |
+| T11 | Larger dataset | PASS |
+
+**Result: 11/11 tests passed.**
+
+All valid restoration tests achieved 100% SHA-256 verification accuracy and passed independent byte-for-byte comparisons.
+
+## 6. Iteration 4 Improvements
+
+- Implemented content-defined chunking.
+- Expanded algorithm comparison and performance testing.
+- Completed eleven correctness tests.
+- Verified restoration across all three strategies.
+- Corrected CMake header discovery.
+- Improved restoration input validation and error handling.
+- Completed regression testing.
+
+Restoration validation fix: [ab34f11](https://github.com/mfchoi0419/file-backup-deduplication/commit/ab34f117a8068fdf6c190ecf17990bd58d7eafaa)
+
+## 7. Known Limitations
+
+- Input files are loaded into memory.
+- Storage measurements exclude metadata and filesystem overhead.
+- Deduplication effectiveness depends on the dataset.
+- SHA-256 collisions are not independently resolved.
+- Comparison conclusions are currently hardcoded.
+- Corrupted backup data and cross-platform execution have not been exhaustively tested.
+
+### Future Improvements
+
+- Streaming file processing.
+- Dynamic comparison conclusions.
+- Expanded error handling and scalability testing.
